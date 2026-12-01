@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>guest@linux: ~</title>
+<meta name="description" content="A personal website that works like a Linux terminal.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Ubuntu+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#300a24;--fg:#eeeeec;--dim:#a99aa4;--acc:#8ae234;--blue:#729fcf;--bar:#2a0820;--err:#ef2929}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{font:18px/1.45 "Ubuntu Mono",ui-monospace,"SF Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace;min-height:100dvh}
+.bar{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:14px;padding:8px 14px;background:var(--bar);border-bottom:1px solid rgba(128,128,128,.25);font-size:15px}
+.dots{display:flex;gap:7px;flex:none}
+.dots i{width:12px;height:12px;border-radius:50%;background:#e95420}
+.dots i:nth-child(2){background:#f5c211}.dots i:nth-child(3){background:#8ae234}
+#title{flex:none;color:var(--dim)}
+.chips{margin-left:auto;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{font:inherit;color:var(--fg);background:transparent;border:1px solid rgba(128,128,128,.45);border-radius:4px;padding:1px 9px;cursor:pointer;white-space:nowrap}
+.chip:hover,.chip:focus-visible{border-color:var(--acc);color:var(--acc);outline:none}
+#term{padding:14px 16px 48px;max-width:980px}
+.l{white-space:pre-wrap;word-break:break-word}
+.u{color:var(--acc);font-weight:700}.d{color:var(--blue);font-weight:700}
+.dim{color:var(--dim)}.err{color:var(--err)}.acc{color:var(--acc)}
+a{color:var(--blue)}
+.row{display:flex}
+#ps{white-space:pre}
+#in{flex:1;min-width:0;background:transparent;border:0;outline:0;color:inherit;font:inherit;caret-color:var(--acc);padding:0}
+::selection{background:var(--acc);color:var(--bg)}
+@media (max-width:560px){.dots{display:none}body{font-size:17px}}
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+  <span id="title">guest@linux: ~</span>
+  <div class="chips" id="chips"></div>
+</div>
+<main id="term">
+  <div id="out" aria-live="polite"></div>
+  <div class="row"><span id="ps"></span><input id="in" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Terminal input" autofocus></div>
+</main>
+
+<script>
+(() => {
+  /* ---------- Edit this part: your name and your files ---------- */
+  const CFG = { user: 'guest', host: 'linux', name: 'Your Name' };
+
+  const file = (content) => ({ type: 'file', content });
+  const dir = (children) => ({ type: 'dir', children });
+
+  const FS = dir({
+    'about.txt': file(
+`Hi, I’m ${CFG.name}.
+I build things for the web and enjoy working in the terminal.
+This site is a small Linux-style shell running in your browser.`),
+    'skills.txt': file(
+`languages : JavaScript, Python, Bash
+tools     : Git, Linux, Docker
+learning  : Rust, networking`),
+    'contact.txt': file(
+`github : https://github.com/your-username
+email  : you@example.com`),
+    'projects': dir({
+      'project-one.md': file(
+`# Project One
+A short description of what it does and why you built it.
+https://github.com/your-username/project-one`),
+      'project-two.md': file(
+`# Project Two
+Another project. Replace this text with your own.
+https://github.com/your-username/project-two`)
+    }),
+    'README.md': file(
+`To make this site yours, open index.html and edit the CFG and FS
+blocks at the top of the script. Add files with file('text') and
+folders with dir({ ... }).`),
+    '.secret': file('You found the hidden file. Nice. Try: ls -a')
+  });
+  /* -------------------------------------------------------------- */
+
+  const THEMES = {
+    ubuntu: { bg: '#300a24', fg: '#eeeeec', dim: '#a99aa4', acc: '#8ae234', blue: '#729fcf', bar: '#2a0820', err: '#ef2929' },
+    green:  { bg: '#000000', fg: '#33ff66', dim: '#1a9940', acc: '#b6ff9c', blue: '#66ffcc', bar: '#06150b', err: '#ff5555' },
+    amber:  { bg: '#140d00', fg: '#ffb000', dim: '#a67300', acc: '#ffd24d', blue: '#ffcc66', bar: '#201600', err: '#ff6a3d' },
+    light:  { bg: '#fbfaf7', fg: '#2b2b2b', dim: '#777777', acc: '#2e7d32', blue: '#1b5fa8', bar: '#ecebe6', err: '#c62828' }
+  };
+  let theme = 'ubuntu';
+  const setTheme = (n) => {
+    const t = THEMES[n]; if (!t) return false;
+    for (const k in t) document.documentElement.style.setProperty('--' + k, t[k]);
+    theme = n;
+    try { localStorage.setItem('term-theme', n); } catch (e) {}
+    return true;
+  };
+  try { setTheme(localStorage.getItem('term-theme') || 'ubuntu'); } catch (e) {}
+
+  const $out = document.getElementById('out'), $in = document.getElementById('in'),
+        $ps = document.getElementById('ps'), $title = document.getElementById('title');
+  const t0 = Date.now();
+  let cwd = [], hist = [], hi = 0;
+
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const link = (s) => esc(s)
+    .replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>')
+    .replace(/([\w.+-]+@[\w-]+\.[\w.]+)/g, '<a href="mailto:$1">$1</a>');
+  const line = (html, cls) => {
+    const d = document.createElement('div');
+    d.className = 'l' + (cls ? ' ' + cls : '');
+    d.innerHTML = html;
+    $out.appendChild(d);
+    window.scrollTo(0, document.body.scrollHeight);
+  };
+  const print = (s) => line(link(s));
+  const err = (s) => line(esc(s), 'err');
+
+  const where = () => '~' + (cwd.length ? '/' + cwd.join('/') : '');
+  const ps = () => `<span class="u">${CFG.user}@${CFG.host}</span><span class="dim">:</span><span class="d">${esc(where())}</span><span class="dim">$</span> `;
+  const refresh = () => { $ps.innerHTML = ps(); $title.textContent = `${CFG.user}@${CFG.host}: ${where()}`; document.title = $title.textContent; };
+
+  function resolve(p) {
+    let parts = cwd.slice();
+    if (!p || p === '~') parts = [];
+    else {
+      if (p[0] === '~' || p[0] === '/') { parts = []; p = p.replace(/^[~/]+/, ''); }
+      for (const seg of p.split('/')) {
+        if (!seg || seg === '.') continue;
+        if (seg === '..') parts.pop(); else parts.push(seg);
+      }
+    }
+    let node = FS;
+    for (const s of parts) {
+      if (node.type !== 'dir' || !Object.hasOwn(node.children, s)) return null;
+      node = node.children[s];
+    }
+    return { node, parts };
+  }
+
+  const TUX = [
+    '    .--.    ',
+    '   |o_o |   ',
+    '   |:_/ |   ',
+    '  //   \\ \\  ',
+    ' (|     | ) ',
+    "/'\\_   _/`\\ ",
+    '\\___)=(___/ '
+  ];
+
+  const C = {
+    help() {
+      const rows = [
+        ['help', 'show this list'],
+        ['ls [-a] [dir]', 'list files'],
+        ['cd <dir>', 'change directory'],
+        ['cat <file>', 'read a file'],
+        ['tree', 'show the folder structure'],
+        ['pwd', 'print the current directory'],
+        ['echo <text>', 'print text'],
+        ['whoami · hostname', 'who and where you are'],
+        ['uname [-a]', 'system information'],
+        ['date', 'current date and time'],
+        ['neofetch', 'system summary'],
+        ['theme [name]', 'ubuntu, green, amber or light'],
+        ['history', 'commands you have run'],
+        ['clear', 'clear the screen']
+      ];
+      rows.forEach(([a, b]) => line(`<span class="acc">${esc(a.padEnd(20))}</span>${esc(b)}`));
+      line('<span class="dim">Tab completes names. ↑ and ↓ browse history. Ctrl+L clears.</span>');
+    },
+    ls(args) {
+      const flags = args.filter((a) => a[0] === '-').join('');
+      const target = args.find((a) => a[0] !== '-') || '.';
+      const r = resolve(target);
+      if (!r) return err(`ls: cannot access ${target}: No such file or directory`);
+      if (r.node.type === 'file') return print(target);
+      const names = Object.keys(r.node.children).filter((n) => flags.includes('a') || n[0] !== '.').sort();
+      if (!names.length) return;
+      line(names.map((n) => r.node.children[n].type === 'dir'
+        ? `<span class="d">${esc(n)}/</span>` : esc(n)).join('  '));
+    },
+    cd(args) {
+      const p = args[0];
+      const r = resolve(p || '~');
+      if (!r) return err(`cd: ${p}: No such file or directory`);
+      if (r.node.type !== 'dir') return err(`cd: ${p}: Not a directory`);
+      cwd = r.parts;
+    },
+    cat(args) {
+      if (!args.length) return err('cat: missing file operand');
+      args.forEach((p) => {
+        const r = resolve(p);
+        if (!r) return err(`cat: ${p}: No such file or directory`);
+        if (r.node.type === 'dir') return err(`cat: ${p}: Is a directory`);
+        print(r.node.content);
+      });
+    },
+    pwd() { print('/home/' + CFG.user + (cwd.length ? '/' + cwd.join('/') : '')); },
+    tree() {
+      const rows = ['.'];
+      const walk = (node, prefix) => {
+        const names = Object.keys(node.children).filter((n) => n[0] !== '.').sort();
+        names.forEach((n, i) => {
+          const last = i === names.length - 1, ch = node.children[n];
+          rows.push(prefix + (last ? '└── ' : '├── ') + n + (ch.type === 'dir' ? '/' : ''));
+          if (ch.type === 'dir') walk(ch, prefix + (last ? '    ' : '│   '));
+        });
+      };
+      const r = resolve('.');
+      walk(r.node, '');
+      print(rows.join('\n'));
+    },
+    echo(args) { print(args.join(' ')); },
+    whoami() { print(CFG.user); },
+    hostname() { print(CFG.host); },
+    uname(args) { print(args.includes('-a') ? `Linux ${CFG.host} 6.8.0-web #1 SMP PREEMPT_DYNAMIC x86_64 GNU/Linux` : 'Linux'); },
+    date() { print(new Date().toString()); },
+    history() { hist.forEach((h, i) => print(String(i + 1).padStart(4) + '  ' + h)); },
+    clear() { $out.innerHTML = ''; },
+    theme(args) {
+      if (!args[0]) return print('current: ' + theme + '\navailable: ' + Object.keys(THEMES).join(', '));
+      if (!setTheme(args[0])) err(`theme: unknown theme ${args[0]}. Available: ${Object.keys(THEMES).join(', ')}`);
+    },
+    neofetch() {
+      const secs = Math.round((Date.now() - t0) / 1000);
+      const head = `${CFG.user}@${CFG.host}`;
+      const info = [
+        [null, head],
+        [null, '-'.repeat(head.length)],
+        ['OS', 'Debian GNU/Linux (in your browser)'],
+        ['Kernel', 'JavaScript'],
+        ['Uptime', secs + ' s'],
+        ['Shell', 'bash-ish 1.0'],
+        ['Resolution', innerWidth + 'x' + innerHeight],
+        ['Theme', theme]
+      ];
+      const n = Math.max(TUX.length, info.length);
+      let html = '';
+      for (let i = 0; i < n; i++) {
+        const art = esc((TUX[i] || '').padEnd(14));
+        const [k, v] = info[i] || [null, ''];
+        const right = k ? `<span class="u">${esc(k)}</span>: ${esc(v)}` : `<span class="u">${esc(v)}</span>`;
+        html += `<span class="acc">${art}</span>${right}\n`;
+      }
+      line(html.trimEnd());
+    },
+    sudo() { err(`${CFG.user} is not in the sudoers file. This incident will be reported.`); },
+    rm(args) { err(args.join(' ').includes('/') && args.some((a) => a.startsWith('-r'))
+      ? 'rm: it is dangerous to operate recursively on ‘/’' : 'rm: this filesystem is read-only'); },
+    exit() { print('logout\nThere is no escape from the browser tab. Type help to continue.'); }
+  };
+
+  function run(raw) {
+    line(ps() + esc(raw));
+    const cmd = raw.trim();
+    if (cmd) {
+      hist.push(cmd);
+      const toks = (cmd.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((s) => s.replace(/^(["'])(.*)\1$/, '$2'));
+      const [name, ...args] = toks;
+      if (Object.hasOwn(C, name)) C[name](args);
+      else err(`bash: ${name}: command not found`);
+    }
+    hi = hist.length;
+    refresh();
+  }
+
+  function complete() {
+    const v = $in.value, toks = v.split(' '), last = toks.pop();
+    let c;
+    if (!toks.length) c = Object.keys(C).filter((n) => n.startsWith(last));
+    else {
+      const i = last.lastIndexOf('/'), d = last.slice(0, i + 1), base = last.slice(i + 1);
+      const r = resolve(d || '.');
+      if (!r || r.node.type !== 'dir') return;
+      c = Object.entries(r.node.children)
+        .filter(([n]) => n.startsWith(base) && (base || n[0] !== '.'))
+        .map(([n, x]) => d + n + (x.type === 'dir' ? '/' : ''));
+    }
+    if (c.length === 1) $in.value = [...toks, c[0]].join(' ') + (c[0].endsWith('/') ? '' : ' ');
+    else if (c.length > 1) {
+      let p = c[0];
+      c.forEach((x) => { while (!x.startsWith(p)) p = p.slice(0, -1); });
+      if (p.length > last.length) $in.value = [...toks, p].join(' ');
+      else { line(ps() + esc(v)); line(c.map(esc).join('  ')); }
+    }
+  }
+
+  $in.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { const v = $in.value; $in.value = ''; run(v); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); if (hi > 0) $in.value = hist[--hi]; }
+    else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (hi < hist.length - 1) $in.value = hist[++hi]; else { hi = hist.length; $in.value = ''; }
+    }
+    else if (e.key === 'Tab') { e.preventDefault(); complete(); }
+    else if (e.ctrlKey && e.key === 'l') { e.preventDefault(); C.clear(); }
+    else if (e.ctrlKey && e.key === 'c' && $in.selectionStart === $in.selectionEnd) {
+      line(ps() + esc($in.value) + '^C'); $in.value = '';
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('a') || String(getSelection())) return;
+    $in.focus({ preventScroll: true });
+  });
+
+  const chips = document.getElementById('chips');
+  [['help', 'help'], ['ls', 'ls'], ['about', 'cat about.txt'], ['projects', 'ls projects'], ['contact', 'cat contact.txt']]
+    .forEach(([label, cmd]) => {
+      const b = document.createElement('button');
+      b.className = 'chip'; b.type = 'button'; b.textContent = label;
+      b.addEventListener('click', () => { run(cmd); $in.focus({ preventScroll: true }); });
+      chips.appendChild(b);
+    });
+
+  line(`<span class="acc">Welcome to ${esc(CFG.name)}’s terminal (GNU/Web 1.0)</span>`);
+  line('Type <span class="acc">help</span> to see commands, or try <span class="acc">ls</span> and <span class="acc">cat about.txt</span>.\n');
+  refresh();
+  $in.focus({ preventScroll: true });
+})();
+</script>
+</body>
+</html>
